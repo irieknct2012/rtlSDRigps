@@ -132,5 +132,6 @@ def track(iq, fs, prn, code_start_sample, doppler, duration_ms=None,
         Qb = np.abs(Q[: nb * 20].reshape(nb, 20)).sum(1)
         ind = (Ib ** 2 - Qb ** 2) / np.maximum(Ib ** 2 + Qb ** 2, 1e-12)
         lock[: nb * 20] = np.repeat(ind, 20)
+        lock[nb * 20:] = ind[-1]          # last partial 20 ms block: keep the previous value
     return TrackResult(prn, I, Q, out["E"][sl], out["L"][sl], out["cf"][sl], out["kf"][sl],
                        out["cs"][sl], lock, lost)
