@@ -123,7 +123,7 @@ def healthy(prn, sv_health):
 
 def run(path, fs=2.048e6, fmt="u8", prns=tuple(ALL_PRNS), acq_threshold=2.0, n_noncoh=40, skip_s=0.0,
         max_track_s=None, sol_interval_s=1.0, use_tropo=True, verbose=True, plot_dir=None,
-        iono=None, iono_mode="auto", save_track=None):
+        iono=None, iono_mode="auto", save_track=None, fll_hold=0.0):
     iq = IQFile(path, fmt)
     log = print if verbose else (lambda *a, **k: None)
     log(f"Input: {path}  {iq.n/fs:.1f} s ({iq.n} samples, fs={fs/1e6:.3f} MHz)")
@@ -156,7 +156,7 @@ def run(path, fs=2.048e6, fmt="u8", prns=tuple(ALL_PRNS), acq_threshold=2.0, n_n
             dur = int((end_sample - pos) / fs * 1000) - 2
             if dur < 1500:
                 break
-            trk = track(iq, fs, ch.prn, pos, fd, duration_ms=dur)
+            trk = track(iq, fs, ch.prn, pos, fd, duration_ms=dur, fll_bw=(10.0, fll_hold))
             if len(trk.I_P) >= 1500:
                 off, q, _ = bit_sync(trk.I_P)
                 bits, _ = make_bits(trk.I_P, off)
@@ -369,6 +369,9 @@ def main():
     ap.add_argument("--save-track", default=None, help="save Doppler time series as .npz (for clock_analysis.py)")
     ap.add_argument("--plot", default=None, help="directory for plot PNGs")
     ap.add_argument("--json", default=None, help="write results to JSON")
+    ap.add_argument("--fll", type=float, default=0.0,
+                    help="keep the FLL on after pull-in with this bandwidth [Hz] (e.g. 5) for dongles "
+                         "whose LO frequency wanders quickly; default 0 = PLL only")
     a = ap.parse_args()
     prns = parse_prns(a.prn)
     iono = None
@@ -382,7 +385,7 @@ def main():
             raise SystemExit(f"no GPS Klobuchar coefficients found in {a.nav}")
     res = run(a.file, a.fs, a.fmt, prns, a.threshold, a.noncoh, a.skip, a.max_track, a.interval,
               not a.no_tropo, True, a.plot, iono, "off" if a.no_iono else "auto",
-              a.save_track)
+              a.save_track, a.fll)
     if a.json:
         with open(a.json, "w") as f:
             json.dump(res, f, indent=1, default=float)
