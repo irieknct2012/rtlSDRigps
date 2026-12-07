@@ -316,6 +316,56 @@ def run(path, fs=2.048e6, fmt="u8", prns=tuple(ALL_PRNS), acq_threshold=2.0, n_n
     return result
 
 
+def plot_acq_surface(path, surf, prn, fs, metric=None, dopp_range=10.0):
+    """Acquisition surface on a white background: the correlation peak is drawn dark.
+    left : whole search space (code axis max-pooled so the 1-2 sample wide peak survives)
+    right: zoom around the peak (the diamond formed by the code and Doppler triangles)
+    bottom: cuts through the peak along code phase and Doppler"""
+    import matplotlib.pyplot as plt
+    nd, N = surf.shape
+    z = surf / np.median(surf)                    # 1 = noise floor
+    fi, ki = np.unravel_index(np.argmax(z), z.shape)
+    dopps = np.linspace(-dopp_range, dopp_range, nd)
+    step = (dopps[1] - dopps[0]) if nd > 1 else 1.0
+    pool = 4
+    zp = z[:, : N // pool * pool].reshape(nd, N // pool, pool).max(2)
+    vmax = z.max()
+    fig = plt.figure(figsize=(11, 6.2))
+    gs = fig.add_gridspec(2, 2, width_ratios=[2.2, 1], height_ratios=[1.6, 1], hspace=0.45, wspace=0.25)
+    ax = fig.add_subplot(gs[0, 0])
+    im = ax.imshow(zp, aspect="auto", origin="lower", cmap="Blues", vmin=1, vmax=vmax,
+                   extent=[0, N, dopps[0] - step / 2, dopps[-1] + step / 2], interpolation="nearest")
+    ax.plot(ki, dopps[fi], "o", mfc="none", mec="red", ms=14, mew=1.5)
+    ax.set_xlabel("code phase [sample]"); ax.set_ylabel("Doppler [kHz]")
+    t = f"{sat_name(prn)} (PRN{prn}) acquisition surface"
+    if metric is not None:
+        t += f"   peak ratio {metric:.2f}"
+    ax.set_title(t)
+    fig.colorbar(im, ax=ax, pad=0.01).set_label("power / noise floor")
+    # zoom (wrap around the code period)
+    hw, hd = 12, min(8, nd // 2)
+    rows = np.clip(np.arange(fi - hd, fi + hd + 1), 0, nd - 1)
+    cols = (np.arange(ki - hw, ki + hw + 1)) % N
+    zz = z[np.ix_(rows, cols)]
+    az = fig.add_subplot(gs[0, 1])
+    az.imshow(zz, aspect="auto", origin="lower", cmap="Blues", vmin=1, vmax=vmax, interpolation="nearest",
+              extent=[-hw - 0.5, hw + 0.5, dopps[rows[0]] - step / 2, dopps[rows[-1]] + step / 2])
+    az.set_xlabel(f"code phase − {ki} [sample]"); az.set_ylabel("Doppler [kHz]")
+    az.set_title("zoom around the peak")
+    # cuts
+    a1 = fig.add_subplot(gs[1, 0])
+    a1.plot(np.arange(N), z[fi], color="tab:blue", lw=0.6)
+    a1.axhline(1, color="gray", lw=0.6, ls=":")
+    a1.set_xlim(0, N); a1.set_xlabel("code phase [sample]"); a1.set_ylabel("power / noise")
+    a1.set_title(f"cut at Doppler {dopps[fi]*1e3:+.0f} Hz  (1 chip = {fs/1.023e6:.2f} samples)")
+    a2 = fig.add_subplot(gs[1, 1])
+    a2.plot(dopps, z[:, ki], color="tab:blue", marker=".", ms=3, lw=0.8)
+    a2.axhline(1, color="gray", lw=0.6, ls=":")
+    a2.set_xlabel("Doppler [kHz]"); a2.set_ylabel("power / noise")
+    a2.set_title(f"cut at code phase {ki}")
+    fig.savefig(path, dpi=110, bbox_inches="tight"); plt.close(fig)
+
+
 def _plots(d, chans, acq_all, fs):
     import os
     import matplotlib
@@ -331,12 +381,7 @@ def _plots(d, chans, acq_all, fs):
     fig.tight_layout(); fig.savefig(f"{d}/acquisition.png", dpi=120); plt.close(fig)
     for c in chans:
         if c.acq.surface is not None:
-            fig, ax = plt.subplots(figsize=(7, 3.5))
-            s = c.acq.surface
-            ax.imshow(s, aspect="auto", origin="lower", extent=[0, s.shape[1], -10, 10])
-            ax.set_xlabel("code phase [sample]"); ax.set_ylabel("Doppler [kHz]")
-            ax.set_title(f"{sat_name(c.prn)} (PRN{c.prn}) acquisition surface")
-            fig.tight_layout(); fig.savefig(f"{d}/acq_prn{c.prn:02d}.png", dpi=110); plt.close(fig)
+            plot_acq_surface(f"{d}/acq_prn{c.prn:02d}.png", c.acq.surface, c.prn, fs, c.acq.metric)
         tk = c.trk
         if len(tk.I_P) == 0:
             continue
